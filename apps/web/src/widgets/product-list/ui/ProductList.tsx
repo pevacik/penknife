@@ -1,6 +1,8 @@
 import { useEffect, useLayoutEffect, useRef } from 'react';
 import { ProductCard, useProductStore } from '@/entities/product';
-import type { ProductListParams } from '@/entities/product';
+import type { CountryFilter, ProductListParams } from '@/entities/product';
+import { useFilterFieldsStore } from '@/entities/filter';
+import type { CustomFilters } from '@/entities/filter';
 import { useAuthStore } from '@/entities/session';
 import { useFilterStore } from '@/features/product-filters';
 import { useSearchStore } from '@/features/search-products';
@@ -15,6 +17,7 @@ function paramsKey(params: ProductListParams): string {
     circulation: params.circulation ?? '',
     maxBudget: params.maxBudget ?? '',
     make50: params.make50 ?? 'all',
+    customFilters: params.customFilters ?? {},
   });
 }
 
@@ -33,16 +36,46 @@ export function ProductList() {
   const currentUserId = useAuthStore((state) => state.user?.id);
 
   const query = useSearchStore((state) => state.query);
-  const country = useFilterStore((state) => state.country);
-  const circulation = useFilterStore((state) => state.circulation);
-  const maxBudget = useFilterStore((state) => state.maxBudget);
-  const make50 = useFilterStore((state) => state.make50);
+  const filterValues = useFilterStore((state) => state.values);
+  const filterFields = useFilterFieldsStore((state) => state.fields);
+  const loadFilters = useFilterFieldsStore((state) => state.load);
 
   const sentinelRef = useRef<HTMLDivElement>(null);
   const pendingScroll = useRef<ReturnType<typeof takeHomeScroll>>(null);
   const pendingReady = useRef(false);
 
-  const params: ProductListParams = { query, country, circulation, maxBudget, make50 };
+  useEffect(() => {
+    void loadFilters();
+  }, [loadFilters]);
+
+  const activeKeys = new Set(filterFields.filter((field) => field.active).map((field) => field.key));
+  const country: CountryFilter =
+    activeKeys.has('country') && typeof filterValues.country === 'string'
+      ? (filterValues.country as CountryFilter)
+      : 'all';
+  const circulation =
+    activeKeys.has('circulation') && typeof filterValues.circulation === 'string'
+      ? filterValues.circulation
+      : '';
+  const maxBudget =
+    activeKeys.has('maxBudget') && typeof filterValues.maxBudget === 'string'
+      ? filterValues.maxBudget
+      : '';
+  const make50 = activeKeys.has('make50') && filterValues.make50 === true ? 'yes' : 'all';
+
+  const customFilters: CustomFilters = {};
+  for (const field of filterFields) {
+    if (field.builtIn || !field.active) {
+      continue;
+    }
+    const value = filterValues[field.key];
+    if (value === undefined || value === '' || value === false) {
+      continue;
+    }
+    customFilters[field.key] = { value, kind: field.kind };
+  }
+
+  const params: ProductListParams = { query, country, circulation, maxBudget, make50, customFilters };
   const requestKey = paramsKey(params);
   const loadedKey = paramsKey(currentParams);
   const userMismatch = products.length > 0 && loadedForUserId !== currentUserId;
@@ -120,7 +153,12 @@ export function ProductList() {
   }, [products.length, hasMore, loadingMore]);
 
   const hasFilters = Boolean(
-    query.trim() || circulation || maxBudget || country !== 'all' || make50 !== 'all',
+    query.trim() ||
+      circulation ||
+      maxBudget ||
+      country !== 'all' ||
+      make50 !== 'all' ||
+      Object.keys(customFilters).length > 0,
   );
 
   const showLoading = loading || userMismatch;

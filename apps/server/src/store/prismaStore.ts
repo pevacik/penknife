@@ -46,6 +46,35 @@ function sanitizeTags(value: unknown): string[] {
     .filter(Boolean);
 }
 
+function sanitizeCustomFields(value: unknown): Record<string, string | boolean> {
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) {
+    return {};
+  }
+
+  const result: Record<string, string | boolean> = {};
+  for (const [key, raw] of Object.entries(value as Record<string, unknown>)) {
+    const normalizedKey = key.trim();
+    if (!normalizedKey || normalizedKey.length > 120) {
+      continue;
+    }
+    if (typeof raw === 'boolean') {
+      result[normalizedKey] = raw;
+      continue;
+    }
+    if (typeof raw === 'string') {
+      const trimmed = raw.trim().slice(0, 500);
+      if (trimmed) {
+        result[normalizedKey] = trimmed;
+      }
+      continue;
+    }
+    if (typeof raw === 'number' && Number.isFinite(raw)) {
+      result[normalizedKey] = String(raw);
+    }
+  }
+
+  return result;
+}
 function isNotFound(error: unknown): boolean {
   return error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2025';
 }
@@ -58,6 +87,7 @@ interface LightProduct {
   make50: boolean;
   productionCountry: string;
   tags: string[];
+  customFields: Prisma.JsonValue | null;
   comments: Array<{ title: string; text: string }>;
 }
 
@@ -71,17 +101,69 @@ function getSearchableText(product: LightProduct): string {
     .map((comment) => `${comment.title} ${comment.text}`)
     .join(' ');
   const tagsText = product.tags.join(' ');
+  const customText = Object.values(sanitizeCustomFields(product.customFields)).map(String).join(' ');
 
   return [
     product.title,
     product.circulation,
     COUNTRY_LABEL[product.productionCountry as ProductionCountry] ?? product.productionCountry,
     tagsText,
+    customText,
     commentsText,
   ]
     .filter(Boolean)
     .join(' ')
     .toLowerCase();
+}
+
+function matchesCustomFilters(product: LightProduct, filters: ListProductsQuery['customFilters']): boolean {
+  if (!filters) {
+    return true;
+  }
+
+  const customFields = sanitizeCustomFields(product.customFields);
+
+  for (const [key, filter] of Object.entries(filters)) {
+    const raw = customFields[key];
+
+    if (filter.kind === 'checkbox') {
+      if (filter.value === true && raw !== true) {
+        return false;
+      }
+      continue;
+    }
+
+    if (typeof filter.value !== 'string' || !filter.value.trim()) {
+      continue;
+    }
+    if (raw === undefined || raw === null) {
+      return false;
+    }
+
+    if (filter.kind === 'number') {
+      const limit = Number.parseFloat(filter.value);
+      const actual = Number.parseFloat(String(raw));
+      if (Number.isFinite(limit) && (!Number.isFinite(actual) || actual > limit)) {
+        return false;
+      }
+      continue;
+    }
+
+    const needle = filter.value.trim().toLowerCase();
+    const values = Array.isArray(raw)
+      ? raw.map((value) => String(value).toLowerCase())
+      : [String(raw).toLowerCase()];
+
+    if (filter.kind === 'text') {
+      if (!values.some((value) => value.includes(needle))) {
+        return false;
+      }
+    } else if (!values.some((value) => value === needle)) {
+      return false;
+    }
+  }
+
+  return true;
 }
 
 function matchesFilters(product: LightProduct, query: ListProductsQuery): boolean {
@@ -94,6 +176,10 @@ function matchesFilters(product: LightProduct, query: ListProductsQuery): boolea
     if (product.productionCountry !== query.country) {
       return false;
     }
+  }
+
+  if (!matchesCustomFilters(product, query.customFilters)) {
+    return false;
   }
 
   if (query.make50 === 'yes' && !product.make50) {
@@ -127,6 +213,7 @@ function serializeProduct(product: ProductWithRelations): Product {
     make50: product.make50,
     productionCountry: product.productionCountry === 'china' ? 'china' : 'russia',
     tags: product.tags,
+    customFields: sanitizeCustomFields(product.customFields),
     images: product.images.map((image) => ({ id: image.id, url: image.url })),
     comments: product.comments.map((comment) => ({
       id: comment.id,
@@ -170,6 +257,7 @@ export async function readProducts(query: ListProductsQuery = {}): Promise<Produ
       make50: true,
       productionCountry: true,
       tags: true,
+      customFields: true,
       comments: { select: { title: true, text: true } },
     },
   });
@@ -213,6 +301,7 @@ export async function createProduct(
       make50: payload.make50 === true,
       productionCountry: payload.productionCountry === 'china' ? 'china' : 'russia',
       tags: sanitizeTags(payload.tags),
+      customFields: sanitizeCustomFields(payload.customFields),
       createdById: actor?.id ?? null,
       createdByName: actor?.username ?? null,
     },
@@ -244,6 +333,9 @@ export async function updateProduct(
   }
   if (patch.tags !== undefined) {
     data.tags = sanitizeTags(patch.tags);
+  }
+  if (patch.customFields !== undefined) {
+    data.customFields = sanitizeCustomFields(patch.customFields);
   }
   if (actor) {
     data.updatedById = actor.id;

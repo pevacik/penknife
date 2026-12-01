@@ -15,6 +15,7 @@ model Product {
   make50            Boolean        @default(false)
   productionCountry String         @default("russia")
   tags              String[]       @default([])
+  customFields      Json?
   createdById       String?
   createdByName     String?
   updatedById       String?
@@ -107,4 +108,17 @@ model CommentImage {
   comment   Comment @relation(fields: [commentId], references: [id], onDelete: Cascade)
 
   @@index([commentId])
+}
+
+model FilterField {
+  id        String   @id @default(uuid())
+  key       String   @unique
+  label     String
+  kind      String   @default("text")
+  options   String[] @default([])
+  builtIn   String?
+  sortOrder Int      @default(0)
+  active    Boolean  @default(true)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
 }

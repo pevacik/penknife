@@ -97,6 +97,16 @@ export function AccountMenu() {
               <span className={styles.sectionLabel}>Администрирование</span>
               {canManageUsers && (
                 <Link
+                  to="/admin/filters"
+                  className={styles.item}
+                  role="menuitem"
+                  onClick={() => setOpen(false)}
+                >
+                  Фильтры
+                </Link>
+              )}
+              {canManageUsers && (
+                <Link
                   to="/admin/users"
                   className={styles.item}
                   role="menuitem"

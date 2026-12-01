@@ -14,6 +14,7 @@ export function normalizeProduct(product: Product): Product {
     make50: product.make50 ?? false,
     productionCountry: product.productionCountry ?? 'russia',
     tags: product.tags ?? [],
+    customFields: product.customFields ?? {},
     comments: (product.comments ?? []).map((comment) => ({
       ...comment,
       authorId: comment.authorId ?? null,

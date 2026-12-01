@@ -29,6 +29,7 @@ apps/
 | `src/storage.ts` | Путь к папке `uploads/` |
 | `src/types.ts` | Доменные типы: `Product`, `ProductComment`, `ProductImage`, payload-типы |
 | `src/routes/products.ts` | REST карточек: список (пагинация+фильтры), CRUD, комментарии, картинки, `POST /export-pdf` |
+| `src/routes/filters.ts` | Настраиваемые фильтры: `GET/POST/PATCH/DELETE /api/filters` (изменения — `manageUsers`) |
 | `src/routes/uploads.ts` | Загрузка изображений (multipart) и `POST /from-url` → `/uploads/:file` |
 | `src/routes/media.ts` | Раздача вариантов: `GET /media/:variant/:file` (WebP, immutable-кэш) |
 | `src/images.ts` | Варианты (`thumb`/`medium`/PDF-JPEG), ленивая генерация, атомарная запись, импорт по ссылке |
@@ -36,17 +37,18 @@ apps/
 | `src/httpError.ts` | Ошибка с HTTP-статусом для error-middleware |
 | `src/store/prismaStore.ts` | Весь CRUD через Prisma + сериализация в прежнюю форму `Product` |
 | `src/pdf.ts` | Генерация PDF (JPEG-вариант картинки + комментарий, кириллица) |
-| `prisma/schema.prisma` | Модели: `Product`, `ProductImage`, `Comment`, `CommentImage` |
+| `prisma/schema.prisma` | Модели: `Product`, `ProductImage`, `Comment`, `CommentImage`, `User`, `Session`, `AuditLog`, `FilterField` |
 | `scripts/import-json-to-db.ts` | Разовый импорт старых данных из `data/products.json` |
 | `scripts/create-user.ts` | Создание пользователя / смена пароля (`npm run user:create`) |
 | `scripts/generate-image-variants.ts` | Прогрев вариантов всех картинок (`npm run images:variants`) |
 | `assets/fonts/NotoSans-Regular.ttf` | Шрифт с кириллицей для PDF |
 
 **Модель данных (Prisma)**:
-- `Product` — карточка (`title`, `price`, `circulation`, `make50`, `productionCountry`, `tags[]`, `createdAt`).
+- `Product` — карточка (`title`, `price`, `circulation`, `make50`, `productionCountry`, `tags[]`, `customFields Json?`, `createdAt`).
 - `ProductImage` — картинка карточки (`url`, `productId`, cascade delete).
 - `Comment` — комментарий (`title`, `text`, `authorId`, `authorName`, `createdAt`, `updatedAt`, `productId`, cascade delete). Автор и имя фиксируются в момент создания, имя сохраняется даже после удаления пользователя.
 - `CommentImage` — картинка комментария (`url`, `commentId`, cascade delete).
+- `FilterField` — настраиваемый фильтр (`key`, `label`, `kind` — text/number/select/checkbox, `options[]`, `builtIn`, `sortOrder`, `active`). Встроенные фильтры создаются при старте, но их название/порядок/видимость можно менять.
 - `User` — администратор (`username`, `passwordHash`, `role`).
 - `Session` — сессия (`tokenHash`, `userId`, `expiresAt`, cascade delete).
 
@@ -55,12 +57,13 @@ apps/
 ## 3. Фронтенд (`apps/web`) — FSD
 
 - `app/` — корень: `App.tsx`, глобальные стили (`styles/index.css`, CSS-переменные).
-- `pages/` — `home`, `product-detail`, `login`, `admin-users`, `admin-audit`.
+- `pages/` — `home`, `product-detail`, `login`, `admin-users`, `admin-filters`, `admin-audit`.
 - `widgets/` — `header` (в т.ч. выпадающее `AccountMenu` с аккаунтом, паролем, админ-разделами и выходом), `product-list`.
 - `features/` — бизнес-фичи:
   - `add-product` — кнопка «Добавить карточку».
   - `auth` — форма входа (данные сессии и права живут в `entities/session`).
   - `manage-users` — админ-панель: список пользователей, создание/удаление, роли и персональные права.
+  - `manage-filters` — админ-панель фильтров: создание, переименование, порядок и видимость полей.
   - `cart` — корзина (`model/store`, `CartButton`, `CartToggleButton`, `CartIcon`).
   - `delete-product`, `edit-product` — удаление / форма редактирования.
   - `product-comments`, `product-images` — комментарии (с автором, временем и редактированием) и картинки на странице карточки.
@@ -68,7 +71,7 @@ apps/
   - `change-password` — управляемая `ChangePasswordModal` и обёртка-кнопка для смены своего пароля.
   - `audit-log` — журнал действий: фильтры, статистика, детали записей (`/admin/audit`).
   - `product-filters`, `search-products` — фильтры и поиск.
-- `entities/` — `product`: модель (`types`, `fields`), `store` (zustand), `api`, `ui/ProductCard`, `lib/normalize`; `session`: стор `useAuthStore`, API (`login/logout/me`), эффективные права (`useCan`), подписи ролей и прав (`ROLE_LABEL`, `PERMISSION_LABEL`), типы.
+- `entities/` — `product`: модель (`types`, `fields`), `store` (zustand), `api`, `ui/ProductCard`, `lib/normalize`; `filter`: типы полей, API `/api/filters` и общий стор активных фильтров; `session`: стор `useAuthStore`, API (`login/logout/me`), эффективные права (`useCan`), подписи ролей и прав (`ROLE_LABEL`, `PERMISSION_LABEL`), типы.
 - `shared/`:
   - `ui/` — `Button`, `Input`, `Select`, `Textarea`, `Modal`, `ImageLightbox`.
   - `api/` — `httpClient`, `uploadImage` (+ `importImageFromUrl`).
@@ -78,7 +81,7 @@ apps/
 ## 4. Основные потоки данных
 
 **Список карточек (пагинация)**:
-`ProductList` → `useProductStore.loadProducts(filters)` → `GET /api/products?page&limit&query&country&circulation&maxBudget&make50` → сервер фильтрует и сортирует (по убыванию цены), возвращает `{ items, total, page, limit, hasMore }`. Догрузка по скроллу — через `IntersectionObserver` в `ProductList`.
+`ProductList` → `useProductStore.loadProducts(filters)` → `GET /api/products?page&limit&query&country&circulation&maxBudget&make50&filters` → сервер фильтрует и сортирует (по убыванию цены), возвращает `{ items, total, page, limit, hasMore }`. Догрузка по скроллу — через `IntersectionObserver` в `ProductList`.
 
 **Страница карточки**: `ProductDetailPage` → `getProduct(id)` → `GET /api/products/:id`, кэш в `productsById`.
 
@@ -173,13 +176,13 @@ npm run dev                   # фронт + сервер
 ## 10. Аутентификация, роли и безопасность
 
 - **Роли и права**: база по роли (`admin` — всё; `user` — создание/редактирование карточек, добавление изображений, комментарии, PDF, но без удаления (карточек, изображений, комментариев) и CSV; `viewer` — только чтение) плюс персональные `grantedPermissions`/`revokedPermissions`. Эффективные права = `(база ∪ granted) \ revoked`; структурными (только `admin`) остаются `addUsers` (добавление пользователей) и `viewPasswords` (просмотр паролей). `viewProducts` есть у всех; `manageUsers` (управление существующими), удаления, `csv` (экспорт), `csvImport` (загрузка), `exportPdf` и `viewAudit` можно выдавать персонально. Администраторов может быть несколько, но `isOwner` — ровно у одного главного; остальные admin не могут менять его роль/права/пароль/сессии и удалять его. Неизвестная роль трактуется как `viewer`.
-- **Модели**: `User` (`username`, `passwordHash`, `passwordEncrypted`, `isOwner`, `passwordChangedAt`, `passwordChangedById`, `passwordChangedByName`, `role` с дефолтом `viewer`, `grantedPermissions[]`, `revokedPermissions[]`), `Session` (`tokenHash`, `expiresAt`, `lastUsedAt`), `AuditLog` (событие, актор, snapshot, `details Json`, IP/UA, индексы по дате/действию/актору/карточке), `Product` (`createdById/Name`, `updatedById/Name`, `updatedAt`), `Comment` (`updatedById/Name`).
+- **Модели**: `User` (`username`, `passwordHash`, `passwordEncrypted`, `isOwner`, `passwordChangedAt`, `passwordChangedById`, `passwordChangedByName`, `role` с дефолтом `viewer`, `grantedPermissions[]`, `revokedPermissions[]`), `Session` (`tokenHash`, `expiresAt`, `lastUsedAt`), `AuditLog` (событие, актор, snapshot, `details Json`, IP/UA, индексы по дате/действию/актору/карточке), `Product` (`customFields Json?`, `createdById/Name`, `updatedById/Name`, `updatedAt`), `FilterField` (`key`, `label`, `kind`, `options[]`, `builtIn`, `sortOrder`, `active`), `Comment` (`updatedById/Name`).
 - **Пароли**: `crypto.scrypt` (N=16384, r=8, p=1, соль 16 байт, ключ 64 байта), формат `scrypt$N$r$p$salt$hash`, проверка через `timingSafeEqual`. Для несуществующего логина выполняется проверка по dummy-хэшу, чтобы время ответа не выдавало наличие пользователя. Для показа в админке дополнительно сохраняется AES-256-GCM-копия (`PASSWORD_ENCRYPTION_KEY`); при входе/создании/смене пароля копия обновляется, без ключа показ отключён.
 - **Сессия**: случайный токен в httpOnly-cookie `penknife_sid` (`SameSite=Lax`, `Secure` в проде, `Path=/`, TTL 7 дней из `SESSION_TTL_DAYS`). В БД хранится SHA-256 токена; `lastUsedAt` обновляется не чаще раза в час; истёкшие сессии чистятся при старте и раз в час.
 - **CLI**: `npm run user:create --workspace server -- <логин> [--role=admin|user|viewer] [--grant=...] [--revoke=...]`. Без `--role` первый пользователь в пустой БД становится `admin`, остальные — `user`. Есть `--list` (роль, доп. права, отозванные, сессии) и `--delete=<логин>`; последнего `admin` удалить нельзя; смена пароля или роли удаляет все сессии пользователя.
 - **Middleware** (порядок в `app.ts`): `securityHeaders` → `cors` (allowlist + `credentials`) → `express.json` → `requestId` (`X-Request-Id`) → `originCheck` → `/api/health` и `/api/auth` → `apiRateLimit` → `requireAuth` → роутеры с `requirePermission(...)` → `errorHandler`.
 - **Доступ**: публичны только `/api/health`, `/api/auth/*` и статика фронта; `/api/*`, `/media`, `/uploads` требуют сессию. Права на операции: `createProduct`, `editProduct`, `deleteProduct`, `manageImages`, `deleteImages`, `manageComments`, `deleteComments`, `csv` (экспорт), `csvImport` (загрузка), `exportPdf`, `viewAudit`; управление существующими пользователями — `manageUsers`; добавление — только `addUsers`; показ паролей — только `viewPasswords`; `/api/audit*` — `viewAudit`. `viewProducts` есть у всех; остальные права, кроме `addUsers`/`viewPasswords`, могут быть выданы персонально.
-- **Админ-панель**: `/admin/users` (`manageUsers`): управление существующими пользователями, роль, персональные права, «Смена пароля», «Разлогинить». Добавление пользователя требует `addUsers`, показ пароля — `viewPasswords`; оба права только у `admin`. Главный администратор (`isOwner`) защищён: другой admin не может смотреть/менять его пароль, менять права/роль, разлогинивать или удалять; остальных admin и обычных пользователей можно менять. В таблице отображается, когда и кем обновлён пароль (`passwordChangedAt` + `passwordChangedById/Name`: сам, admin или CLI). Показ пароля отдаётся с `Cache-Control: no-store` и фиксируется в `AuditLog` (`user.password_view`). Нельзя изменить/удалить себя и остаться без главного администратора; смена роли или пароля завершает сессии пользователя, изменение только прав — нет (применяется сразу).
+- **Админ-панель**: `/admin/users` (`manageUsers`): управление существующими пользователями, роль, персональные права, «Смена пароля», «Разлогинить». `/admin/filters` (`manageUsers`): создание, переименование, порядок и видимость фильтров. Добавление пользователя требует `addUsers`, показ пароля — `viewPasswords`; оба права только у `admin`. Главный администратор (`isOwner`) защищён: другой admin не может смотреть/менять его пароль, менять права/роль, разлогинивать или удалять; остальных admin и обычных пользователей можно менять. В таблице отображается, когда и кем обновлён пароль (`passwordChangedAt` + `passwordChangedById/Name`: сам, admin или CLI). Показ пароля отдаётся с `Cache-Control: no-store` и фиксируется в `AuditLog` (`user.password_view`). Нельзя изменить/удалить себя и остаться без главного администратора; смена роли или пароля завершает сессии пользователя, изменение только прав — нет (применяется сразу).
 - **Фронтенд**: `useCan()` из `entities/session` читает эффективные права из `/api/auth/me`; кнопки действий остаются видимыми, но без права показывают toast и не отправляют запрос; `viewer` получает read-only форму карточки. Это UX — сервер проверяет права сам. При `403` и возврате на вкладку стор перезапрашивает `/me` (не чаще раза в 30 секунд).
 - **CSRF**: cookie `SameSite=Lax` + проверка `Origin` для не-GET запросов в production (в dev отключена, чтобы не ломать LAN-адреса за Vite-прокси).
 - **Лимиты**: вход — 5 неудач на IP+логин за 15 минут (`429` + `Retry-After`); API — 300 запросов/мин на IP. Все лимитеры in-memory, рассчитаны на один процесс.

@@ -1,6 +1,7 @@
 import os from 'node:os';
 import { cleanupExpiredSessions } from './auth/session';
 import { ensureOwner } from './auth/owner';
+import { ensureFilterFields } from './filters';
 import { createApp } from './app';
 
 const PORT = Number(process.env.PORT) || 3001;
@@ -23,15 +24,26 @@ function getLanAddresses(): string[] {
 
 const app = createApp();
 
-app.listen(PORT, HOST, () => {
-  console.log(`[server] listening on http://localhost:${PORT}`);
-
-  if (HOST === '0.0.0.0' || HOST === '::') {
-    for (const address of getLanAddresses()) {
-      console.log(`[server] network:     http://${address}:${PORT}`);
-    }
+async function startServer(): Promise<void> {
+  try {
+    // Сеем встроенные фильтры до старта, чтобы первый запрос уже видел их.
+    await ensureFilterFields();
+  } catch (error) {
+    console.warn('[filters] не удалось создать стандартные фильтры:', error);
   }
-});
+
+  app.listen(PORT, HOST, () => {
+    console.log(`[server] listening on http://localhost:${PORT}`);
+
+    if (HOST === '0.0.0.0' || HOST === '::') {
+      for (const address of getLanAddresses()) {
+        console.log(`[server] network:     http://${address}:${PORT}`);
+      }
+    }
+  });
+}
+
+void startServer();
 
 void cleanupExpiredSessions().catch((error) => {
   console.warn('[auth] не удалось очистить сессии:', error instanceof Error ? error.message : error);

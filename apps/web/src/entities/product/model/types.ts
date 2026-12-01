@@ -1,3 +1,5 @@
+import type { CustomFilters } from '@/entities/filter';
+
 export type ProductionCountry = 'china' | 'russia';
 
 export type CountryFilter = 'all' | ProductionCountry;
@@ -30,6 +32,7 @@ export interface Product {
   make50: boolean;
   productionCountry: ProductionCountry;
   tags: string[];
+  customFields: Record<string, string | boolean>;
   createdById: string | null;
   createdByName: string | null;
   updatedById: string | null;
@@ -47,6 +50,7 @@ export interface CreateProductPayload {
   make50?: boolean;
   productionCountry?: ProductionCountry;
   tags?: string[];
+  customFields?: Record<string, string | boolean>;
 }
 
 export type UpdateProductPayload = Partial<CreateProductPayload>;
@@ -74,6 +78,7 @@ export interface ProductListParams {
   circulation?: string;
   maxBudget?: string;
   make50?: Make50Filter;
+  customFilters?: CustomFilters;
 }
 
 export interface ProductListResponse {

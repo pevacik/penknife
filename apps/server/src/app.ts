@@ -12,6 +12,7 @@ import { requireAuth } from './middleware/requireAuth';
 import { securityHeaders } from './middleware/securityHeaders';
 import { authRouter } from './routes/auth';
 import { auditRouter } from './routes/audit';
+import { filtersRouter } from './routes/filters';
 import { mediaRouter } from './routes/media';
 import { productsRouter } from './routes/products';
 import { uploadsRouter } from './routes/uploads';
@@ -74,6 +75,7 @@ export function createApp() {
   app.use('/api', requireAuth);
 
   app.use('/api/products', productsRouter);
+  app.use('/api/filters', filtersRouter);
   app.use('/api/uploads', uploadsRouter);
   app.use('/api/users', usersRouter);
   app.use('/api/audit', auditRouter);

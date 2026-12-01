@@ -18,7 +18,8 @@ import { buildListPdf } from '../pdf';
 import { httpError } from '../httpError';
 import { importFromUrl, isLocalImageUrl } from '../images';
 import { recordAudit } from '../audit/record';
-import type { Product } from '../types';
+import type { CustomFilters, Product } from '../types';
+import { isFilterKind } from '../filters';
 import { requirePermission } from '../middleware/requirePermission';
 
 export const productsRouter = Router();
@@ -48,7 +49,66 @@ function asPositiveInt(value: unknown, fallback: number): number {
 }
 
 /** Внешние ссылки скачиваются на сервер: в БД должны попадать только локальные URL. */
-async function toLocalImageUrl(url: string): Promise<string> {
+function asCustomFields(value: unknown): Record<string, string | boolean> | undefined {
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) {
+    return undefined;
+  }
+
+  const result: Record<string, string | boolean> = {};
+  for (const [key, raw] of Object.entries(value as Record<string, unknown>)) {
+    if (!key.trim()) {
+      continue;
+    }
+    if (typeof raw === 'boolean') {
+      result[key] = raw;
+    } else if (typeof raw === 'string') {
+      const trimmed = raw.trim().slice(0, 500);
+      if (trimmed) {
+        result[key] = trimmed;
+      }
+    }
+  }
+
+  return result;
+}
+
+function asCustomFilters(value: unknown): CustomFilters | undefined {
+  const raw = asString(value);
+  if (!raw) {
+    return undefined;
+  }
+
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(raw);
+  } catch {
+    return undefined;
+  }
+
+  if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) {
+    return undefined;
+  }
+
+  const result: CustomFilters = {};
+  for (const [key, item] of Object.entries(parsed as Record<string, unknown>)) {
+    if (!item || typeof item !== 'object' || Array.isArray(item)) {
+      continue;
+    }
+    const entry = item as Record<string, unknown>;
+    if (!isFilterKind(entry.kind)) {
+      continue;
+    }
+    if (typeof entry.value !== 'string' && typeof entry.value !== 'boolean') {
+      continue;
+    }
+    if (entry.value === '' || entry.value === false) {
+      continue;
+    }
+    result[key] = { value: entry.value, kind: entry.kind };
+  }
+
+  return Object.keys(result).length > 0 ? result : undefined;
+}async function toLocalImageUrl(url: string): Promise<string> {
   const trimmed = url.trim();
 
   if (!trimmed) {
@@ -98,6 +158,7 @@ function productSnapshot(product: Product) {
     make50: product.make50,
     productionCountry: product.productionCountry,
     tags: product.tags,
+    customFields: product.customFields,
   };
 }
 
@@ -116,6 +177,7 @@ productsRouter.get('/', async (req, res, next) => {
       circulation: asString(req.query.circulation),
       maxBudget: asString(req.query.maxBudget),
       make50: req.query.make50 === 'yes' ? 'yes' : 'all',
+      customFilters: asCustomFilters(req.query.filters),
     });
     res.json({
       items: result.items,
@@ -182,6 +244,7 @@ productsRouter.post('/', requirePermission('createProduct'), async (req, res, ne
         make50: asBoolean(body.make50),
         productionCountry: body.productionCountry === 'china' ? 'china' : 'russia',
         tags: asStringArray(body.tags),
+        customFields: asCustomFields(body.customFields),
       },
       req.user,
     );
@@ -222,6 +285,7 @@ productsRouter.patch('/:id', requirePermission('editProduct'), async (req, res, 
             ? body.productionCountry
             : undefined,
         tags: asStringArray(body.tags),
+        customFields: asCustomFields(body.customFields),
       },
       req.user,
     );

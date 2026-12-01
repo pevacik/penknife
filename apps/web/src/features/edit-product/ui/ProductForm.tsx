@@ -1,7 +1,9 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import type { FormEvent } from 'react';
 import { productionCountryOptions, useProductStore } from '@/entities/product';
 import type { Product, ProductionCountry } from '@/entities/product';
+import { useFilterFieldsStore } from '@/entities/filter';
+import type { FilterField } from '@/entities/filter';
 import { useCan } from '@/entities/session';
 import { showNoPermissionToast } from '@/shared/lib/toast';
 import { Button } from '@/shared/ui/Button';
@@ -16,6 +18,7 @@ interface FormValues {
   make50: boolean;
   productionCountry: ProductionCountry;
   tags: string;
+  customFields: Record<string, string | boolean>;
 }
 
 interface ProductFormProps {
@@ -23,8 +26,14 @@ interface ProductFormProps {
   readOnly?: boolean;
 }
 
+function stringValue(value: string | boolean | undefined): string {
+  return typeof value === 'string' ? value : '';
+}
+
 export function ProductForm({ product, readOnly: readOnlyProp = false }: ProductFormProps) {
   const updateProduct = useProductStore((state) => state.updateProduct);
+  const filterFields = useFilterFieldsStore((state) => state.fields);
+  const loadFilters = useFilterFieldsStore((state) => state.load);
   const canEdit = useCan('editProduct');
   const readOnly = readOnlyProp || !canEdit;
 
@@ -35,14 +44,31 @@ export function ProductForm({ product, readOnly: readOnlyProp = false }: Product
     make50: product.make50,
     productionCountry: product.productionCountry,
     tags: product.tags.join(', '),
+    customFields: product.customFields ?? {},
   });
   const [saving, setSaving] = useState(false);
   const [saved, setSaved] = useState(false);
+
+  useEffect(() => {
+    void loadFilters();
+  }, [loadFilters]);
 
   function setField<K extends keyof FormValues>(key: K, value: FormValues[K]) {
     setValues((prev) => ({ ...prev, [key]: value }) as FormValues);
     setSaved(false);
   }
+
+  function setCustomField(key: string, value: string | boolean) {
+    setValues((prev) => ({
+      ...prev,
+      customFields: { ...prev.customFields, [key]: value },
+    }));
+    setSaved(false);
+  }
+
+  const customFilterFields = filterFields
+    .filter((field) => !field.builtIn && field.active)
+    .sort((a, b) => a.sortOrder - b.sortOrder);
 
   const handleSubmit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
@@ -64,6 +90,7 @@ export function ProductForm({ product, readOnly: readOnlyProp = false }: Product
           .split(',')
           .map((tag) => tag.trim())
           .filter(Boolean),
+        customFields: values.customFields,
       });
       setSaved(true);
     } catch {
@@ -72,6 +99,59 @@ export function ProductForm({ product, readOnly: readOnlyProp = false }: Product
       setSaving(false);
     }
   };
+
+  function renderCustomField(field: FilterField) {
+    if (field.kind === 'checkbox') {
+      return (
+        <label key={field.id} className={styles.checkboxField}>
+          <input
+            type="checkbox"
+            checked={values.customFields[field.key] === true}
+            disabled={readOnly}
+            onChange={(event) => setCustomField(field.key, event.target.checked)}
+          />
+          <span>{field.label}</span>
+        </label>
+      );
+    }
+
+    if (field.kind === 'select') {
+      return (
+        <label key={field.id} className={styles.field}>
+          <span className={styles.label}>{field.label}</span>
+          <Select
+            value={stringValue(values.customFields[field.key])}
+            disabled={readOnly}
+            onChange={(event) => setCustomField(field.key, event.target.value)}
+          >
+            <option value="">Не выбрано</option>
+            {field.options.map((option) => (
+              <option key={option} value={option}>
+                {option}
+              </option>
+            ))}
+          </Select>
+        </label>
+      );
+    }
+
+    return (
+      <label key={field.id} className={styles.field}>
+        <span className={styles.label}>{field.label}</span>
+        <Input
+          value={stringValue(values.customFields[field.key])}
+          inputMode={field.kind === 'number' ? 'numeric' : 'text'}
+          disabled={readOnly}
+          onChange={(event) =>
+            setCustomField(
+              field.key,
+              field.kind === 'number' ? event.target.value.replace(/\D/g, '') : event.target.value,
+            )
+          }
+        />
+      </label>
+    );
+  }
 
   return (
     <form className={styles.form} onSubmit={handleSubmit}>
@@ -109,16 +189,14 @@ export function ProductForm({ product, readOnly: readOnlyProp = false }: Product
         />
       </label>
 
-      <label className={styles.field}>
-        <span className={styles.label}>Сделать 50</span>
-        <Select
-          value={values.make50 ? 'yes' : 'no'}
+      <label className={styles.checkboxField}>
+        <input
+          type="checkbox"
+          checked={values.make50}
           disabled={readOnly}
-          onChange={(event) => setField('make50', event.target.value === 'yes')}
-        >
-          <option value="no">Нет</option>
-          <option value="yes">Да</option>
-        </Select>
+          onChange={(event) => setField('make50', event.target.checked)}
+        />
+        <span>Сделать 50</span>
       </label>
 
       <label className={styles.field}>
@@ -148,6 +226,8 @@ export function ProductForm({ product, readOnly: readOnlyProp = false }: Product
         />
       </label>
 
+      {customFilterFields.map(renderCustomField)}
+
       {readOnly && (
         <p className={styles.readOnly}>
           Только просмотр: изменять карточки могут администратор и пользователи.
@@ -163,5 +243,3 @@ export function ProductForm({ product, readOnly: readOnlyProp = false }: Product
     </form>
   );
 }
-
-

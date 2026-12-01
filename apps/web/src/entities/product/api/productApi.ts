@@ -20,6 +20,9 @@ export const productApi = {
     if (params.circulation) search.set('circulation', params.circulation);
     if (params.maxBudget) search.set('maxBudget', params.maxBudget);
     if (params.make50 && params.make50 !== 'all') search.set('make50', params.make50);
+    if (params.customFilters && Object.keys(params.customFilters).length > 0) {
+      search.set('filters', JSON.stringify(params.customFilters));
+    }
     const query = search.toString();
     return httpClient.get<ProductListResponse>(`/products${query ? `?${query}` : ''}`);
   },

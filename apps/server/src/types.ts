@@ -1,5 +1,14 @@
 export type ProductionCountry = 'china' | 'russia';
 
+export type FilterKind = 'text' | 'number' | 'select' | 'checkbox';
+
+export interface CustomFilterValue {
+  value: string | boolean;
+  kind: FilterKind;
+}
+
+export type CustomFilters = Record<string, CustomFilterValue>;
+
 export interface ProductComment {
   id: string;
   title: string;
@@ -26,6 +35,7 @@ export interface Product {
   make50: boolean;
   productionCountry: ProductionCountry;
   tags: string[];
+  customFields: Record<string, string | boolean>;
   createdById: string | null;
   createdByName: string | null;
   updatedById: string | null;
@@ -38,7 +48,7 @@ export interface Product {
 
 export type ProductEditableFields = Pick<
   Product,
-  'title' | 'price' | 'circulation' | 'make50' | 'productionCountry' | 'tags'
+  'title' | 'price' | 'circulation' | 'make50' | 'productionCountry' | 'tags' | 'customFields'
 >;
 
 export type UpdateProductPayload = Partial<ProductEditableFields>;
@@ -64,6 +74,7 @@ export interface ListProductsQuery {
   circulation?: string;
   maxBudget?: string;
   make50?: 'all' | 'yes';
+  customFilters?: CustomFilters;
   page?: number;
   limit?: number;
 }
